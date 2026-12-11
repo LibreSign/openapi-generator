@@ -1,0 +1,97 @@
+# Builds the OpenAPI Generator CLI image used by LibreSign to generate @libresign/sdk.
+# It is this fork's only workflow: the ones inherited from upstream are removed on this branch.
+name: LibreSign generator image
+
+on:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: Push the image to ghcr.io (otherwise only build and smoke test it; workflow_dispatch needs the file on the default branch)
+        type: boolean
+        default: false
+  push:
+    # A push to the branch builds and smoke tests only; a tag also publishes.
+    branches:
+      - libresign/release
+    tags:
+      - 'libresign-generator-*'
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/libresign/openapi-generator-cli
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Test the typescript-axios generator
+        run: >-
+          ./mvnw -B -pl modules/openapi-generator -am test
+          -Dtest='org.openapitools.codegen.typescript.axios.*Test'
+          -Dsurefire.failIfNoSpecifiedTests=false
+
+      - name: Build the CLI jar
+        run: ./mvnw -B -pl modules/openapi-generator-cli -am package -DskipTests
+
+      - name: Compute the image tag
+        id: meta
+        run: |
+          version=$(./mvnw -B -q -DforceStdout -Dexpression=project.version help:evaluate | tr '[:upper:]' '[:lower:]')
+          echo "tag=${version}-anyof-union.$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+          cp docker-entrypoint.sh modules/openapi-generator-cli/
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image for the smoke test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: modules/openapi-generator-cli
+          load: true
+          tags: generator-smoke:local
+
+      - name: Smoke test generateAnyOfAsUnion
+        run: |
+          docker run --rm generator-smoke:local version
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/local" generator-smoke:local generate \
+            -i /local/modules/openapi-generator/src/test/resources/3_0/typescript-axios/any-of-union-alias.yaml \
+            -g typescript-axios -o /local/smoke --additional-properties=generateAnyOfAsUnion=true
+          grep -qx 'export type Pet = Cat | Dog;' smoke/api.ts
+
+      - name: Log in to ghcr.io
+        if: startsWith(github.ref, 'refs/tags/') || inputs.push
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the multi-arch image
+        if: startsWith(github.ref, 'refs/tags/') || inputs.push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: modules/openapi-generator-cli
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Print the digest to pin
+        if: startsWith(github.ref, 'refs/tags/') || inputs.push
+        run: echo "${IMAGE}@${{ steps.push.outputs.digest }}" | tee -a "$GITHUB_STEP_SUMMARY"
