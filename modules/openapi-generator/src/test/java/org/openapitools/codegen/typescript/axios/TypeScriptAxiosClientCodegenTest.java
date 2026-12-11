@@ -461,6 +461,26 @@ public class TypeScriptAxiosClientCodegenTest {
                 "export interface RequiredWithAnyOf {");
     }
 
+    @Test(description = "A $ref alias of an anyOf schema is resolved to the union, not to a merged interface")
+    public void testAnyOfAsUnionThroughRefAlias() throws Exception {
+        final File output = Files.createTempDirectory("typescript_axios_any_of_union_alias_").toFile();
+        output.deleteOnExit();
+
+        final CodegenConfigurator configurator = new CodegenConfigurator()
+                .setGeneratorName("typescript-axios")
+                .setInputSpec("src/test/resources/3_0/typescript-axios/any-of-union-alias.yaml")
+                .setOutputDir(output.getAbsolutePath().replace("\\", "/"))
+                .addAdditionalProperty(TypeScriptAxiosClientCodegen.GENERATE_ANY_OF_AS_UNION, true);
+        final List<File> files = new DefaultGenerator().opts(configurator.toClientOptInput()).generate();
+        files.forEach(File::deleteOnExit);
+
+        final Path api = output.toPath().resolve("api.ts");
+        TestUtils.assertFileContains(api,
+                "export type Pet = Cat | Dog;",
+                "'pet'?: Pet;");
+        TestUtils.assertFileNotContains(api, "PetAlias", "'meow'?: string;\n    'bark'");
+    }
+
     private Path generateAnyOfUnionSample(Boolean generateAnyOfAsUnion, boolean separateModelsAndApi) throws Exception {
         final File output = Files.createTempDirectory("typescript_axios_any_of_union_").toFile();
         output.deleteOnExit();

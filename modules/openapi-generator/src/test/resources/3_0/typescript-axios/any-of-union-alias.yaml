@@ -1,0 +1,38 @@
+openapi: 3.0.3
+info:
+  title: any-of-union-alias
+  version: "1"
+paths:
+  /pet:
+    get:
+      operationId: getPet
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Holder'
+components:
+  schemas:
+    Cat:
+      type: object
+      properties:
+        meow:
+          type: string
+    Dog:
+      type: object
+      properties:
+        bark:
+          type: string
+    Pet:
+      anyOf:
+        - $ref: '#/components/schemas/Cat'
+        - $ref: '#/components/schemas/Dog'
+    PetAlias:
+      $ref: '#/components/schemas/Pet'
+    Holder:
+      type: object
+      properties:
+        pet:
+          $ref: '#/components/schemas/PetAlias'
